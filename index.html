@@ -57,7 +57,7 @@
 </div>
 <div class="card"><div class="section-title" style="margin-top:0">RIDER PROFILE</div>
 <div class="field"><label for="homeResort">HOME MOUNTAIN</label><input id="homeResort" value="Whistler Blackcomb"></div><div class="field"><label for="level">CURRENT RIDING LEVEL</label><select id="level"><option>Intermediate</option><option>Beginner</option><option>Advanced</option><option>Expert</option></select></div><div class="field"><label for="style">WHAT DO YOU LOVE RIDING?</label><textarea id="style">All-mountain: groomers, carving, trees, powder, switch and side hits. Not park-focused.</textarea></div><div class="field"><label for="aims">WHAT DO YOU WANT TO IMPROVE?</label><textarea id="aims">Stronger carving, quicker turns in trees, more confidence in varied terrain, powder and switch.</textarea></div><button class="btn" onclick="saveProfile()">Save profile</button></div>
-<div class="card"><div class="section-title" style="margin-top:0">BACKUP & COACH HAND-OFF</div><p class="hint">Your data lives in this browser for now. Export a backup occasionally. The coach hand-off packages your profile, ride history and progress into a prompt for ChatGPT.</p><div class="actions"><button class="btn" onclick="exportData()">Export backup</button><button class="btn secondary" onclick="document.getElementById('importFile').click()">Import backup</button><input id="importFile" type="file" accept="application/json" hidden></div><div class="actions"><button class="btn secondary" onclick="prepareCoach()">Prepare coach update ↗</button></div></div>
+<div class="card"><div class="section-title" style="margin-top:0">BACKUP & COACH HAND-OFF</div><p class="hint">Your profile and ride history sync to your Supabase account when you are signed in. Export a backup occasionally as an extra safety copy. The coach hand-off packages your profile, ride history and progress into a prompt for ChatGPT.</p><div class="actions"><button class="btn" onclick="exportData()">Export backup</button><button class="btn secondary" onclick="document.getElementById('importFile').click()">Import backup</button><input id="importFile" type="file" accept="application/json" hidden></div><div class="actions"><button class="btn secondary" onclick="prepareCoach()">Prepare coach update ↗</button></div></div>
 </section>
 </main></div>
 <nav class="mobile-nav"><button class="active" data-page="chat"><span>✳</span>Coach</button><button data-page="rides"><span>▤</span>Rides</button><button data-page="progress"><span>↗</span>Progress</button><button data-page="profile"><span>◎</span>Data</button></nav>
@@ -103,6 +103,62 @@ function prepareCoach(){let prompt='You are my personal snowboard coach. Use thi
 
 // Supabase email authentication
 let currentAuthUser=null;
+let cloudSyncRunning=false;
+function makeCloudRide(ride,userId){
+  if(!ride.cloudId)ride.cloudId=crypto.randomUUID();
+  return {
+    id:ride.cloudId,user_id:userId,ride_date:ride.date||new Date().toISOString().slice(0,10),
+    resort:ride.resort||null,source_filename:ride.slopesFileName||ride.importFile||null,
+    source_file_size:null,weather:ride.weather||{},conditions:{label:ride.conditions||''},
+    terrain:{description:ride.terrain||''},
+    reflections:{wins:ride.wins||'',challenges:ride.challenge||'',practice:ride.focus||'',extraNotes:ride.extraNotes||''},
+    stats:{slopesStats:ride.slopesStats||''},raw_slopes_data:ride.slopesRaw||{}
+  };
+}
+function localRideFromCloud(row){
+  const ref=row.reflections||{},cond=row.conditions||{},terrain=row.terrain||{},stats=row.stats||{};
+  return {id:Date.now()+Math.random(),cloudId:row.id,date:row.ride_date,resort:row.resort||'',
+    conditions:cond.label||'',terrain:terrain.description||'',wins:ref.wins||'',challenge:ref.challenges||'',
+    focus:ref.practice||'',extraNotes:ref.extraNotes||'',slopesStats:stats.slopesStats||'',
+    slopesFileName:row.source_filename||'',weather:row.weather||{},slopesRaw:row.raw_slopes_data||{},source:'Cloud sync'};
+}
+async function syncCloudData(){
+  if(!supabaseClient||!currentAuthUser||cloudSyncRunning)return;
+  cloudSyncRunning=true;
+  const status=$('authStatus'),userId=currentAuthUser.id;
+  try{
+    status.textContent='Syncing your riding history to the cloud…';
+    const profile={user_id:userId,display_name:null,home_resort:data.profile.homeResort||null,
+      experience_level:data.profile.level||null,equipment:{},riding_preferences:{style:data.profile.style||'',aims:data.profile.aims||''}};
+    const {error:profileError}=await supabaseClient.from('rider_profiles').upsert(profile,{onConflict:'user_id'});
+    if(profileError)throw profileError;
+    const localRows=data.rides.map(r=>makeCloudRide(r,userId));
+    if(localRows.length){
+      const {error:rideError}=await supabaseClient.from('rides').upsert(localRows,{onConflict:'id'});
+      if(rideError)throw rideError;
+    }
+    const {data:cloudRows,error:fetchError}=await supabaseClient.from('rides').select('*').eq('user_id',userId).order('ride_date',{ascending:false});
+    if(fetchError)throw fetchError;
+    const localByCloudId=new Map(data.rides.filter(r=>r.cloudId).map(r=>[r.cloudId,r]));
+    for(const row of cloudRows||[]){
+      if(!localByCloudId.has(row.id))data.rides.push(localRideFromCloud(row));
+    }
+    const {data:cloudProfile,error:readProfileError}=await supabaseClient.from('rider_profiles').select('*').eq('user_id',userId).maybeSingle();
+    if(readProfileError)throw readProfileError;
+    if(cloudProfile){
+      data.profile.homeResort=cloudProfile.home_resort||data.profile.homeResort;
+      data.profile.level=cloudProfile.experience_level||data.profile.level;
+      data.profile.style=cloudProfile.riding_preferences?.style||data.profile.style;
+      data.profile.aims=cloudProfile.riding_preferences?.aims||data.profile.aims;
+    }
+    data.rides.sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+    save();renderRides();loadProfile();
+    status.textContent='Signed in · synced '+(data.rides.length)+' ride(s) with the cloud.';
+  }catch(error){
+    console.error('Cloud sync failed:',error);
+    status.textContent='Signed in, but cloud sync failed: '+error.message;
+  }finally{cloudSyncRunning=false}
+}
 async function refreshAuthState(){
   const status=$('authStatus'), signOutButton=$('signOutButton');
   if(!supabaseClient){if(status)status.textContent='Cloud connection unavailable. Refresh the app and try again.';return}
@@ -115,6 +171,7 @@ async function refreshAuthState(){
       $('authEmail').value=currentAuthUser.email||'';
       $('authPassword').value='';
       signOutButton.style.display='inline-block';
+      await syncCloudData();
     }else{
       status.textContent='Not signed in. Create an account or log in to enable cloud sync.';
       signOutButton.style.display='none';
