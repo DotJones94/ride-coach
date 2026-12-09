@@ -53,7 +53,7 @@
 <p class="hint" id="authStatus">Sign in to securely sync your riding history across devices.</p>
 <div class="field"><label for="authEmail">EMAIL</label><input id="authEmail" type="email" autocomplete="email" placeholder="you@example.com"></div>
 <div class="field"><label for="authPassword">PASSWORD</label><input id="authPassword" type="password" autocomplete="current-password" placeholder="At least 6 characters"></div>
-<div class="actions"><button class="btn" type="button" onclick="signIn()">Log in</button><button class="btn secondary" type="button" onclick="signUp()">Create account</button><button class="btn secondary" id="signOutButton" type="button" onclick="signOut()" style="display:none">Log out</button></div>
+<div class="actions"><button class="btn" type="button" onclick="signIn()">Log in</button><button class="btn secondary" type="button" onclick="signUp()">Create account</button><button class="btn secondary" type="button" onclick="resendConfirmation()">Resend confirmation</button><button class="btn secondary" id="signOutButton" type="button" onclick="signOut()" style="display:none">Log out</button></div>
 </div>
 <div class="card"><div class="section-title" style="margin-top:0">RIDER PROFILE</div>
 <div class="field"><label for="homeResort">HOME MOUNTAIN</label><input id="homeResort" value="Whistler Blackcomb"></div><div class="field"><label for="level">CURRENT RIDING LEVEL</label><select id="level"><option>Intermediate</option><option>Beginner</option><option>Advanced</option><option>Expert</option></select></div><div class="field"><label for="style">WHAT DO YOU LOVE RIDING?</label><textarea id="style">All-mountain: groomers, carving, trees, powder, switch and side hits. Not park-focused.</textarea></div><div class="field"><label for="aims">WHAT DO YOU WANT TO IMPROVE?</label><textarea id="aims">Stronger carving, quicker turns in trees, more confidence in varied terrain, powder and switch.</textarea></div><button class="btn" onclick="saveProfile()">Save profile</button></div>
@@ -126,7 +126,7 @@ async function signUp(){
   if(!email||password.length<6){toast('Enter an email and a password of at least 6 characters');return}
   if(!supabaseClient){toast('Cloud connection is not ready');return}
   $('authStatus').textContent='Creating your account…';
-  const {data,error}=await supabaseClient.auth.signUp({email,password});
+  const {data,error}=await supabaseClient.auth.signUp({email,password,options:{emailRedirectTo:window.location.origin}});
   if(error){$('authStatus').textContent='Sign-up failed: '+error.message;return}
   if(data.session){
     $('authStatus').textContent='Account created and signed in as '+email+'.';
@@ -134,6 +134,15 @@ async function signUp(){
     $('authStatus').textContent='Account created. Check your email for a confirmation link, then come back and log in.';
   }
   await refreshAuthState();
+}
+async function resendConfirmation(){
+  const email=$('authEmail').value.trim();
+  if(!email){toast('Enter your email address first');return}
+  if(!supabaseClient){toast('Cloud connection is not ready');return}
+  $('authStatus').textContent='Sending a fresh confirmation email…';
+  const {error}=await supabaseClient.auth.resend({type:'signup',email,options:{emailRedirectTo:window.location.origin}});
+  if(error){$('authStatus').textContent='Could not resend confirmation: '+error.message;return}
+  $('authStatus').textContent='A fresh confirmation email has been sent to '+email+'. Use the newest email link.';
 }
 async function signIn(){
   const email=$('authEmail').value.trim(),password=$('authPassword').value;
