@@ -48,6 +48,13 @@
 </section>
 <section id="profile" class="page">
 <div class="heading"><div><div class="eyebrow">Your coaching context</div><h1>Your data</h1><p class="sub">Keep your rider profile and back up your history.</p></div></div>
+<div class="card" id="authCard">
+<div class="section-title" style="margin-top:0">SHRED COACH ACCOUNT</div>
+<p class="hint" id="authStatus">Sign in to securely sync your riding history across devices.</p>
+<div class="field"><label for="authEmail">EMAIL</label><input id="authEmail" type="email" autocomplete="email" placeholder="you@example.com"></div>
+<div class="field"><label for="authPassword">PASSWORD</label><input id="authPassword" type="password" autocomplete="current-password" placeholder="At least 6 characters"></div>
+<div class="actions"><button class="btn" type="button" onclick="signIn()">Log in</button><button class="btn secondary" type="button" onclick="signUp()">Create account</button><button class="btn secondary" id="signOutButton" type="button" onclick="signOut()" style="display:none">Log out</button></div>
+</div>
 <div class="card"><div class="section-title" style="margin-top:0">RIDER PROFILE</div>
 <div class="field"><label for="homeResort">HOME MOUNTAIN</label><input id="homeResort" value="Whistler Blackcomb"></div><div class="field"><label for="level">CURRENT RIDING LEVEL</label><select id="level"><option>Intermediate</option><option>Beginner</option><option>Advanced</option><option>Expert</option></select></div><div class="field"><label for="style">WHAT DO YOU LOVE RIDING?</label><textarea id="style">All-mountain: groomers, carving, trees, powder, switch and side hits. Not park-focused.</textarea></div><div class="field"><label for="aims">WHAT DO YOU WANT TO IMPROVE?</label><textarea id="aims">Stronger carving, quicker turns in trees, more confidence in varied terrain, powder and switch.</textarea></div><button class="btn" onclick="saveProfile()">Save profile</button></div>
 <div class="card"><div class="section-title" style="margin-top:0">BACKUP & COACH HAND-OFF</div><p class="hint">Your data lives in this browser for now. Export a backup occasionally. The coach hand-off packages your profile, ride history and progress into a prompt for ChatGPT.</p><div class="actions"><button class="btn" onclick="exportData()">Export backup</button><button class="btn secondary" onclick="document.getElementById('importFile').click()">Import backup</button><input id="importFile" type="file" accept="application/json" hidden></div><div class="actions"><button class="btn secondary" onclick="prepareCoach()">Prepare coach update ↗</button></div></div>
@@ -94,6 +101,62 @@ function loadProfile(){for(let k of ['homeResort','level','style','aims'])$(k).v
 function saveProfile(){data.profile={homeResort:$('homeResort').value,level:$('level').value,style:$('style').value,aims:$('aims').value};save();toast('Profile saved')}
 function prepareCoach(){let prompt='You are my personal snowboard coach. Use this rider profile and ride history as ongoing context. Give specific, supportive feedback, avoid inventing skill assessments, and suggest no more than TWO simple focus points for my next ride. Respond conversationally, then finish with a JSON block in this exact shape: {"homework":["..."],"skills":{"Carving & edge control":"Developing|Building|Confident"},"goals":[{"text":"...","done":false}]}. Only include skill assessments supported by evidence.\\n\\nRIDER DATA:\\n'+JSON.stringify(data,null,2)+'\\n\\nPlease coach me based on this.';navigator.clipboard?.writeText(prompt).then(()=>toast('Coach update copied')).catch(()=>{let w=window.open('','_blank');if(w){w.document.write('<pre>'+escapeHtml(prompt)+'</pre>')}else toast('Clipboard unavailable')});data.messages.push({role:'coach',text:'I’ve packaged your latest riding context. Paste the copied update into your Ride Coach ChatGPT conversation to get tailored feedback, then bring the homework and skill updates back here.'});save();renderMessages()}
 
+// Supabase email authentication
+let currentAuthUser=null;
+async function refreshAuthState(){
+  const status=$('authStatus'), signOutButton=$('signOutButton');
+  if(!supabaseClient){if(status)status.textContent='Cloud connection unavailable. Refresh the app and try again.';return}
+  try{
+    const {data:{session},error}=await supabaseClient.auth.getSession();
+    if(error)throw error;
+    currentAuthUser=session?.user||null;
+    if(currentAuthUser){
+      status.textContent='Signed in as '+currentAuthUser.email+'. Your cloud account is ready.';
+      $('authEmail').value=currentAuthUser.email||'';
+      $('authPassword').value='';
+      signOutButton.style.display='inline-block';
+    }else{
+      status.textContent='Not signed in. Create an account or log in to enable cloud sync.';
+      signOutButton.style.display='none';
+    }
+  }catch(error){status.textContent='Could not check sign-in status: '+error.message}
+}
+async function signUp(){
+  const email=$('authEmail').value.trim(),password=$('authPassword').value;
+  if(!email||password.length<6){toast('Enter an email and a password of at least 6 characters');return}
+  if(!supabaseClient){toast('Cloud connection is not ready');return}
+  $('authStatus').textContent='Creating your account…';
+  const {data,error}=await supabaseClient.auth.signUp({email,password});
+  if(error){$('authStatus').textContent='Sign-up failed: '+error.message;return}
+  if(data.session){
+    $('authStatus').textContent='Account created and signed in as '+email+'.';
+  }else{
+    $('authStatus').textContent='Account created. Check your email for a confirmation link, then come back and log in.';
+  }
+  await refreshAuthState();
+}
+async function signIn(){
+  const email=$('authEmail').value.trim(),password=$('authPassword').value;
+  if(!email||!password){toast('Enter your email and password');return}
+  if(!supabaseClient){toast('Cloud connection is not ready');return}
+  $('authStatus').textContent='Logging in…';
+  const {error}=await supabaseClient.auth.signInWithPassword({email,password});
+  if(error){$('authStatus').textContent='Login failed: '+error.message;return}
+  await refreshAuthState();
+}
+async function signOut(){
+  if(!supabaseClient)return;
+  const {error}=await supabaseClient.auth.signOut();
+  if(error){$('authStatus').textContent='Could not log out: '+error.message;return}
+  currentAuthUser=null;
+  await refreshAuthState();
+}
+if(supabaseClient){
+  supabaseClient.auth.onAuthStateChange((_event,session)=>{
+    currentAuthUser=session?.user||null;
+    refreshAuthState();
+  });
+}
 function normKey(k){return String(k).toLowerCase().replace(/[^a-z0-9]/g,'')}
 function pick(obj,keys){if(!obj||typeof obj!=='object')return '';const pairs=Object.entries(obj);for(const k of keys){const found=pairs.find(([key])=>normKey(key)===k);if(found&&found[1]!=null&&typeof found[1]!=='object')return String(found[1])}return ''}
 function toDate(v){if(!v)return '';const d=new Date(v);return isNaN(d)?'':d.toISOString().slice(0,10)}
@@ -147,7 +210,7 @@ async function finishRecordDay(){if(daySaved){toast('This day is already saved')
 
 function exportData(){let blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='ride-coach-backup.json';a.click();URL.revokeObjectURL(a.href)}
 $('importFile').addEventListener('change',async e=>{let f=e.target.files[0];if(!f)return;try{let d=JSON.parse(await f.text());if(!d.profile||!Array.isArray(d.rides))throw Error();data=d;save();renderMessages();toast('Backup imported')}catch(err){toast('That backup file could not be read')}e.target.value=''});
-renderMessages();renderRides();renderProgress();loadProfile();
+renderMessages();renderRides();renderProgress();loadProfile();refreshAuthState();
 if('serviceWorker'in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('./sw.js').catch(()=>{});
 </script>
 </body></html>
