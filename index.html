@@ -13,7 +13,7 @@
 </head>
 <body>
 <div class="shell">
-<header class="top"><div class="brand"><div class="mark">↗</div>RIDE COACH</div><div class="topnote">YOUR PERSONAL SNOWBOARD COACH</div></header>
+<header class="top"><div class="brand"><div class="mark">↗</div>RIDE COACH</div><div class="topnote"><span id="connectionStatus">YOUR PERSONAL SNOWBOARD COACH</span></div></header>
 <div class="layout">
 <nav class="nav" aria-label="Main navigation">
 <button class="active" data-page="chat"><span>✳</span> Coach</button><button data-page="rides"><span>▤</span> Ride history</button><button data-page="progress"><span>↗</span> Progress</button><button data-page="profile"><span>◎</span> Your data</button>
@@ -55,9 +55,24 @@
 </main></div>
 <nav class="mobile-nav"><button class="active" data-page="chat"><span>✳</span>Coach</button><button data-page="rides"><span>▤</span>Rides</button><button data-page="progress"><span>↗</span>Progress</button><button data-page="profile"><span>◎</span>Data</button></nav>
 </div><div id="toast" class="toast"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 <script>
 const KEY='rideCoach.v1';
+const SUPABASE_URL='https://oyipzrhqzdlqvlfbjazy.supabase.co';
+const SUPABASE_PUBLISHABLE_KEY='sb_publishable_aVOn0a2syi7eFseI62gzOA_36w0sCCw';
+let supabaseClient=null;
+try {
+  if (!window.supabase?.createClient) throw new Error('Supabase library did not load');
+  supabaseClient=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);
+  window.rideCoachSupabase=supabaseClient;
+  const status=document.getElementById('connectionStatus');
+  if(status) status.textContent='CLOUD CLIENT READY';
+} catch(error) {
+  console.error('Supabase initialisation failed:',error);
+  const status=document.getElementById('connectionStatus');
+  if(status) status.textContent='CLOUD CONNECTION SETUP NEEDED';
+}
 const defaultData={profile:{homeResort:'Whistler Blackcomb',level:'Intermediate',style:'All-mountain: groomers, carving, trees, powder, switch and side hits. Not park-focused.',aims:'Stronger carving, quicker turns in trees, more confidence in varied terrain, powder and switch.'},rides:[],messages:[{role:'coach',text:"Hey! I'm your Ride Coach. Tell me about your last day on the mountain, or what you'd like to work on next. We'll keep it practical: one or two focus points at a time."}],skills:{},goals:['Build stronger, more consistent carving','Make quicker, more confident turns in trees','Feel more comfortable riding switch','Improve powder technique'],homework:[]};
 let data;try{data=JSON.parse(localStorage.getItem(KEY))||structuredClone(defaultData)}catch(e){data=structuredClone(defaultData)}
 const $=id=>document.getElementById(id);const save=()=>localStorage.setItem(KEY,JSON.stringify(data));
