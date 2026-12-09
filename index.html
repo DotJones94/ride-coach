@@ -151,12 +151,6 @@ async function signOut(){
   currentAuthUser=null;
   await refreshAuthState();
 }
-if(supabaseClient){
-  supabaseClient.auth.onAuthStateChange((_event,session)=>{
-    currentAuthUser=session?.user||null;
-    refreshAuthState();
-  });
-}
 function normKey(k){return String(k).toLowerCase().replace(/[^a-z0-9]/g,'')}
 function pick(obj,keys){if(!obj||typeof obj!=='object')return '';const pairs=Object.entries(obj);for(const k of keys){const found=pairs.find(([key])=>normKey(key)===k);if(found&&found[1]!=null&&typeof found[1]!=='object')return String(found[1])}return ''}
 function toDate(v){if(!v)return '';const d=new Date(v);return isNaN(d)?'':d.toISOString().slice(0,10)}
