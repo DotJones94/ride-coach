@@ -98,14 +98,14 @@ function renderHomework(){$('homework').innerHTML=data.homework.length?data.home
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 $('chatForm').addEventListener('submit',e=>{e.preventDefault();let t=$('chatInput').value.trim();if(!t)return;data.messages.push({role:'user',text:t});$('chatInput').value='';save();renderMessages()});
 $('date').value=new Date().toISOString().slice(0,10);
-$('rideForm').addEventListener('submit',e=>{e.preventDefault();data.rides.unshift({id:Date.now(),date:$('date').value,resort:$('resort').value||data.profile.homeResort,conditions:$('conditions').value,terrain:$('terrain').value,wins:$('wins').value,challenge:$('challenge').value,focus:$('focus').value});save();e.target.reset();$('date').value=new Date().toISOString().slice(0,10);renderRides();toast('Ride saved');});
+$('rideForm').addEventListener('submit',e=>{e.preventDefault();data.rides.unshift({id:Date.now(),date:$('date').value,resort:$('resort').value||data.profile.homeResort,conditions:$('conditions').value,terrain:$('terrain').value,wins:$('wins').value,challenge:$('challenge').value,focus:$('focus').value});save();e.target.reset();$('date').value=new Date().toISOString().slice(0,10);renderRides();toast('Ride saved');if(currentAuthUser)syncCloudData();});
 function renderRides(){$('rideList').innerHTML=data.rides.length?data.rides.map(r=>'<div class="ride"><div class="ridehead"><strong>'+escapeHtml(r.resort||'Ride day')+'</strong><small>'+escapeHtml(r.date)+'</small></div><div>'+[r.conditions,r.terrain].filter(Boolean).map(x=>'<span class="tag">'+escapeHtml(x)+'</span>').join('')+'</div>'+(r.wins?'<p><b>Win:</b> '+escapeHtml(r.wins)+'</p>':'')+(r.challenge?'<p><b>Challenge:</b> '+escapeHtml(r.challenge)+'</p>':'')+(r.focus?'<p><b>Practised:</b> '+escapeHtml(r.focus)+'</p>':'')+(r.slopesStats?'<p class="hint">Slopes stats: '+escapeHtml(r.slopesStats)+'</p>':'')+'</div>').join(''):'<div class="empty">No rides logged yet. Your first one starts the story.</div>'}
 const skillNames=['Carving & edge control','Turn technique','Tree riding','Powder','Switch riding','Moguls & uneven terrain','Freestyle & side hits','Speed & confidence'];
 function renderProgress(){$('skills').innerHTML=skillNames.map(s=>{let v=data.skills[s];return '<div class="skill"><div class="skilltop"><b>'+s+'</b><span>'+(v?escapeHtml(v):'Not assessed yet')+'</span></div><div class="track"><div class="fill" style="width:'+(v==='Developing'?'35':v==='Building'?'60':v==='Confident'?'85':0)+'%"></div></div></div>'}).join('');$('goals').innerHTML=data.goals.map((g,i)=>'<label style="display:flex;gap:10px;align-items:flex-start;margin:12px 0"><input type="checkbox" '+(g.done?'checked':'')+' onchange="toggleGoal('+i+',this.checked)" style="accent-color:var(--lime);margin-top:4px"><span style="'+(g.done?'text-decoration:line-through;color:var(--muted)':'')+'">'+escapeHtml(g.text||g)+'</span></label>').join('')||'<p class="hint">No goals yet.</p>'}
 function addGoal(){let g=$('newGoal').value.trim();if(!g)return;data.goals.push({text:g,done:false});$('newGoal').value='';save();renderProgress()}
 function toggleGoal(i,v){if(typeof data.goals[i]==='string')data.goals[i]={text:data.goals[i],done:v};else data.goals[i].done=v;save();renderProgress()}
 function loadProfile(){for(let k of ['homeResort','level','style','aims'])$(k).value=data.profile[k]||''}
-function saveProfile(){data.profile={homeResort:$('homeResort').value,level:$('level').value,style:$('style').value,aims:$('aims').value};save();toast('Profile saved')}
+function saveProfile(){data.profile={homeResort:$('homeResort').value,level:$('level').value,style:$('style').value,aims:$('aims').value};save();toast('Profile saved');if(currentAuthUser)syncCloudData(true)}
 function prepareCoach(){let prompt='You are my personal snowboard coach. Use this rider profile and ride history as ongoing context. Give specific, supportive feedback, avoid inventing skill assessments, and suggest no more than TWO simple focus points for my next ride. Respond conversationally, then finish with a JSON block in this exact shape: {"homework":["..."],"skills":{"Carving & edge control":"Developing|Building|Confident"},"goals":[{"text":"...","done":false}]}. Only include skill assessments supported by evidence.\\n\\nRIDER DATA:\\n'+JSON.stringify(data,null,2)+'\\n\\nPlease coach me based on this.';navigator.clipboard?.writeText(prompt).then(()=>toast('Coach update copied')).catch(()=>{let w=window.open('','_blank');if(w){w.document.write('<pre>'+escapeHtml(prompt)+'</pre>')}else toast('Clipboard unavailable')});data.messages.push({role:'coach',text:'I’ve packaged your latest riding context. Paste the copied update into your Ride Coach ChatGPT conversation to get tailored feedback, then bring the homework and skill updates back here.'});save();renderMessages()}
 
 // Supabase email authentication
@@ -129,16 +129,25 @@ function localRideFromCloud(row){
     focus:ref.practice||'',extraNotes:ref.extraNotes||'',slopesStats:stats.slopesStats||'',
     slopesFileName:row.source_filename||'',weather:row.weather||{},slopesRaw:row.raw_slopes_data||{},source:'Cloud sync'};
 }
-async function syncCloudData(){
+async function syncCloudData(pushProfile=false){
   if(!supabaseClient||!currentAuthUser||cloudSyncRunning)return;
   cloudSyncRunning=true;
   const status=$('authStatus'),userId=currentAuthUser.id;
   try{
     status.textContent='Syncing your riding history to the cloud…';
-    const profile={user_id:userId,display_name:null,home_resort:data.profile.homeResort||null,
-      experience_level:data.profile.level||null,equipment:{},riding_preferences:{style:data.profile.style||'',aims:data.profile.aims||''}};
-    const {error:profileError}=await supabaseClient.from('rider_profiles').upsert(profile,{onConflict:'user_id'});
-    if(profileError)throw profileError;
+    const {data:cloudProfile,error:readProfileError}=await supabaseClient.from('rider_profiles').select('*').eq('user_id',userId).maybeSingle();
+    if(readProfileError)throw readProfileError;
+    if(cloudProfile&&!pushProfile){
+      data.profile.homeResort=cloudProfile.home_resort||data.profile.homeResort;
+      data.profile.level=cloudProfile.experience_level||data.profile.level;
+      data.profile.style=cloudProfile.riding_preferences?.style||data.profile.style;
+      data.profile.aims=cloudProfile.riding_preferences?.aims||data.profile.aims;
+    }else{
+      const profile={user_id:userId,display_name:cloudProfile?.display_name||null,home_resort:data.profile.homeResort||null,
+        experience_level:data.profile.level||null,equipment:cloudProfile?.equipment||{},riding_preferences:{style:data.profile.style||'',aims:data.profile.aims||''}};
+      const {error:profileError}=await supabaseClient.from('rider_profiles').upsert(profile,{onConflict:'user_id'});
+      if(profileError)throw profileError;
+    }
     const localRows=data.rides.map(r=>makeCloudRide(r,userId));
     if(localRows.length){
       const {error:rideError}=await supabaseClient.from('rides').upsert(localRows,{onConflict:'id'});
@@ -149,14 +158,6 @@ async function syncCloudData(){
     const localByCloudId=new Map(data.rides.filter(r=>r.cloudId).map(r=>[r.cloudId,r]));
     for(const row of cloudRows||[]){
       if(!localByCloudId.has(row.id))data.rides.push(localRideFromCloud(row));
-    }
-    const {data:cloudProfile,error:readProfileError}=await supabaseClient.from('rider_profiles').select('*').eq('user_id',userId).maybeSingle();
-    if(readProfileError)throw readProfileError;
-    if(cloudProfile){
-      data.profile.homeResort=cloudProfile.home_resort||data.profile.homeResort;
-      data.profile.level=cloudProfile.experience_level||data.profile.level;
-      data.profile.style=cloudProfile.riding_preferences?.style||data.profile.style;
-      data.profile.aims=cloudProfile.riding_preferences?.aims||data.profile.aims;
     }
     data.rides.sort((a,b)=>(b.date||'').localeCompare(a.date||''));
     save();renderRides();loadProfile();
@@ -291,10 +292,10 @@ function fmt(v){return v==null?'—':Math.round(v*10)/10}
 function weatherLabel(v){if(v==null)return '—';if(v===0)return 'Clear';if(v<=3)return 'Cloudy';if(v<=48)return 'Fog';if(v<=67)return 'Rain';if(v<=77)return 'Snow';if(v<=82)return 'Showers';if(v<=86)return 'Snow showers';return 'Storm'}
 function buildDayReport(){const selected=dayZipRecords[Number($('dayRideSelect').value)]||null;return {date:$('dayDate').value,resort:$('dayResort').value,slopesZip:dayZipFile?{fileName:dayZipFile.name,fileSizeBytes:dayZipFile.size,detectedRecords:dayZipRecords.length,selectedRide:selected}:null,weather:dayWeatherData,terrain:$('dayTerrain').value,conditions:$('dayConditions').value,wins:$('dayWins').value,challenges:$('dayChallenges').value,practice:$('dayPractice').value,extraNotes:$('dayExtra').value}}
 function renderDayReview(){$('dayReview').textContent=JSON.stringify(buildDayReport(),null,2)}
-async function finishRecordDay(){if(daySaved){toast('This day is already saved');return}const r=buildDayReport(),ride={id:Date.now(),date:r.date,resort:r.resort,conditions:r.conditions,terrain:r.terrain,wins:r.wins,challenge:r.challenges,focus:r.practice,source:'Record a Day',slopesStats:r.slopesZip?.selectedRide?.slopesStats||'',weather:r.weather,extraNotes:r.extraNotes,slopesFileName:r.slopesZip?.fileName||''},duplicate=data.rides.some(x=>x.date===ride.date&&x.resort===ride.resort);if(!duplicate)data.rides.unshift(ride);save();daySaved=true;renderRides();const prompt='Please coach me on this snowboard day. Analyse the attached original Slopes ZIP as well as this report. Extract actual stats, identify patterns, and give me a concise debrief plus no more than TWO practical focus points for my next ride. Do not infer technique from stats alone.\n\nDAY REPORT:\n'+JSON.stringify(r,null,2)+'\n\nRIDER PROFILE:\n'+JSON.stringify(data.profile,null,2)+'\n\nRECENT RIDES:\n'+JSON.stringify(data.rides.slice(0,8),null,2);try{await navigator.clipboard.writeText(prompt);$('dayFinishStatus').textContent=(duplicate?'This date and resort already existed; no duplicate added. ':'Day saved. ')+(dayZipFile?'Paste the copied report into ChatGPT and attach '+dayZipFile.name+'.':'Your report is copied and ready to paste into ChatGPT.');toast('Report copied — attach ZIP in ChatGPT')}catch(e){$('dayFinishStatus').textContent='Day saved. Clipboard unavailable; copy the report above and attach the ZIP in ChatGPT.'}}
+async function finishRecordDay(){if(daySaved){toast('This day is already saved');return}const r=buildDayReport(),ride={id:Date.now(),date:r.date,resort:r.resort,conditions:r.conditions,terrain:r.terrain,wins:r.wins,challenge:r.challenges,focus:r.practice,source:'Record a Day',slopesStats:r.slopesZip?.selectedRide?.slopesStats||'',weather:r.weather,extraNotes:r.extraNotes,slopesFileName:r.slopesZip?.fileName||''},duplicate=data.rides.some(x=>x.date===ride.date&&x.resort===ride.resort);if(!duplicate)data.rides.unshift(ride);save();daySaved=true;renderRides();const prompt='Please coach me on this snowboard day. Analyse the attached original Slopes ZIP as well as this report. Extract actual stats, identify patterns, and give me a concise debrief plus no more than TWO practical focus points for my next ride. Do not infer technique from stats alone.\n\nDAY REPORT:\n'+JSON.stringify(r,null,2)+'\n\nRIDER PROFILE:\n'+JSON.stringify(data.profile,null,2)+'\n\nRECENT RIDES:\n'+JSON.stringify(data.rides.slice(0,8),null,2);try{await navigator.clipboard.writeText(prompt);$('dayFinishStatus').textContent=(duplicate?'This date and resort already existed; no duplicate added. ':'Day saved. ')+(dayZipFile?'Paste the copied report into ChatGPT and attach '+dayZipFile.name+'.':'Your report is copied and ready to paste into ChatGPT.');toast('Report copied — attach ZIP in ChatGPT');if(currentAuthUser)syncCloudData()}catch(e){$('dayFinishStatus').textContent='Day saved. Clipboard unavailable; copy the report above and attach the ZIP in ChatGPT.'}}
 
 function exportData(){let blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='ride-coach-backup.json';a.click();URL.revokeObjectURL(a.href)}
-$('importFile').addEventListener('change',async e=>{let f=e.target.files[0];if(!f)return;try{let d=JSON.parse(await f.text());if(!d.profile||!Array.isArray(d.rides))throw Error();data=d;save();renderMessages();toast('Backup imported')}catch(err){toast('That backup file could not be read')}e.target.value=''});
+$('importFile').addEventListener('change',async e=>{let f=e.target.files[0];if(!f)return;try{let d=JSON.parse(await f.text());if(!d.profile||!Array.isArray(d.rides))throw Error();data=d;save();renderMessages();toast('Backup imported');if(currentAuthUser)syncCloudData(true)}catch(err){toast('That backup file could not be read')}e.target.value=''});
 renderMessages();renderRides();renderProgress();loadProfile();refreshAuthState();
 if('serviceWorker'in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('./sw.js').catch(()=>{});
 </script>
