@@ -71,7 +71,14 @@ const SUPABASE_PUBLISHABLE_KEY='sb_publishable_aVOn0a2syi7eFseI62gzOA_36w0sCCw';
 let supabaseClient=null;
 try {
   if (!window.supabase?.createClient) throw new Error('Supabase library did not load');
-  supabaseClient=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);
+  supabaseClient=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{
+    auth:{
+      persistSession:true,
+      autoRefreshToken:true,
+      detectSessionInUrl:true,
+      storage:window.localStorage
+    }
+  });
   window.rideCoachSupabase=supabaseClient;
   const status=document.getElementById('connectionStatus');
   if(status) status.textContent='CLOUD CLIENT READY';
@@ -178,6 +185,24 @@ async function refreshAuthState(){
     }
   }catch(error){status.textContent='Could not check sign-in status: '+error.message}
 }
+// Keep the signed-in state in step with Supabase across page loads and token refreshes.
+supabaseClient?.auth.onAuthStateChange((event,session)=>{
+  currentAuthUser=session?.user||null;
+  const status=$('authStatus');
+  const signOutButton=$('signOutButton');
+  if(currentAuthUser){
+    if(status)status.textContent='Signed in as '+currentAuthUser.email+'. Session is being kept active.';
+    if(signOutButton)signOutButton.style.display='inline-block';
+    if($('authEmail'))$('authEmail').value=currentAuthUser.email||'';
+    if($('authPassword'))$('authPassword').value='';
+    if(event==='SIGNED_IN'||event==='TOKEN_REFRESHED'||event==='INITIAL_SESSION'){
+      Promise.resolve().then(()=>syncCloudData());
+    }
+  }else if(event==='SIGNED_OUT'){
+    if(status)status.textContent='Signed out. Log in again to sync your riding history.';
+    if(signOutButton)signOutButton.style.display='none';
+  }
+});
 async function signUp(){
   const email=$('authEmail').value.trim(),password=$('authPassword').value;
   if(!email||password.length<6){toast('Enter an email and a password of at least 6 characters');return}
